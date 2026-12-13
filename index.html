@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Astrolabe Sim — 星盤測星模擬</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#171208;color:#f2e7cf}
+header,main,footer{max-width:1040px;margin:auto;padding:16px}h1{margin:4px 0}.sub{color:#cdbb93;line-height:1.65}
+main{display:grid;gap:14px;padding-top:0}.card{background:#241a0d;border:1px solid #4a381c;border-radius:14px;padding:14px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}button,select,input{font:inherit}
+button{background:#8a5a12;color:#fff;border:1px solid #c98f2b;border-radius:9px;padding:8px 12px;cursor:pointer}
+button:hover{background:#b57a1c}button.alt{background:#3a2c14}
+select,input[type=number]{background:#171208;color:#fff;border:1px solid #c98f2b;border-radius:8px;padding:7px}
+label{font-size:.9rem;color:#e6d5ac}input[type=range]{accent-color:#e0a83c}
+canvas{width:100%;max-width:560px;aspect-ratio:1;background:#1d1408;border-radius:12px;display:block;margin:auto;touch-action:none;cursor:grab}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.stat{background:#171208;border-radius:10px;padding:10px}.stat b{font-size:1.25rem;display:block;color:#ffcf7a}
+table{width:100%;border-collapse:collapse;font-size:.9rem}td,th{padding:6px;border-bottom:1px solid #4a381c;text-align:left}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+footer{color:#b3a07c;font-size:.82rem;line-height:1.7}.warn{color:#ffcf7a}
+</style></head><body>
+<header><h1>🔭 Astrolabe Sim — 星盤測星模擬</h1>
+<p class="sub">互動式平面星盤（planispheric astrolabe）：旋轉帶星針的網盤（rete），讓星針在緯度盤（plate）的等高圈（almucantars）與方位線之間移動；設定日期與地方太陽時，即以真實球面天文公式算出太陽與恆星的高度角／方位角。也可以反過來：輸入測得的高度角，解出當時時刻——這正是中世紀航海與占星者用星盤做的事。拖曳星盤即可轉動網盤。</p></header>
+<main>
+<section class="card"><div class="row">
+<label>緯度盤（觀測緯度 φ）<select id="plate"></select></label>
+<label>日期 <input id="doy" type="range" min="1" max="365" step="1" value="172" style="width:130px"> <output id="doyOut"></output></label>
+<label>地方太陽時 <input id="time" type="range" min="0" max="24" step="0.05" value="21" style="width:140px"> <output id="timeOut"></output></label>
+<label>選星 <select id="star"></select></label>
+</div>
+<div class="row" style="margin-top:10px">
+<button id="rotBack" class="alt">⟲ 網盤 −1 小時</button>
+<button id="rotFwd" class="alt">⟳ 網盤 +1 小時</button>
+<button id="noon">☀ 正午</button><button id="midnight" class="alt">🌙 子夜</button>
+</div>
+<canvas id="cv" width="640" height="640" aria-label="星盤圖"></canvas>
+<p class="sub" style="font-size:.85rem">盤面約定（繪圖簡化）：上方為子午線南端、左方為東、右方為西（面南仰望天空的視角，故與地圖左右相反）；金色曲線為黃道圈，星針尖端為恆星位置，太陽標記沿黃道移動。等高圈標 0°（地平）／30°／60°，方位線每 30° 一條。南回歸線（δ=−23.44°）為盤面外緣；赤緯更南的星落在盤外，不繪出。</p>
+</section>
+
+<section class="card"><div class="stats">
+<div class="stat">地方恆星時 LST<b id="rLst">—</b></div>
+<div class="stat">太陽赤緯 δ☉<b id="rSunDec">—</b></div>
+<div class="stat">太陽高度／方位<b id="rSun">—</b></div>
+<div class="stat"><span id="rStarName">恆星</span>高度／方位<b id="rStar">—</b></div>
+<div class="stat">選星時角 H<b id="rH">—</b></div>
+<div class="stat">選星狀態<b id="rVis">—</b></div>
+</div></section>
+
+<section class="card"><h2 style="margin-top:0">🧭 反問題：由測得高度求時刻</h2>
+<p class="sub">古人以星盤背面照準儀（alidade）測星高，再轉動網盤使星針落在該等高圈上，讀出時刻。此處直接解球面公式 cos H = (sin a − sin φ sin δ) / (cos φ cos δ)。同一高度通常有上午／下午（星在子午線東／西）兩個解，須靠方位或常識分辨。</p>
+<div class="row">
+<label>測量對象 <select id="invObj"><option value="sun">太陽</option><option value="star">選星</option></select></label>
+<label>測得高度角 (°) <input id="invAlt" type="number" min="-10" max="90" step="0.1" value="30" style="width:90px"></label>
+<button id="invBtn">求時刻</button>
+</div>
+<p id="invOut" class="sub" aria-live="polite"></p>
+</section>
+
+<div class="grid2">
+<section class="card"><h2 style="margin-top:0">🛠 星盤的零件</h2>
+<table><tr><th>零件</th><th>作用</th></tr>
+<tr><td>母盤 mater</td><td>厚重的本體，邊緣刻時刻圈，凹槽容納緯度盤。</td></tr>
+<tr><td>緯度盤 plate</td><td>刻等高圈與方位線；每片只適用一個緯度，換地點換盤。</td></tr>
+<tr><td>網盤 rete</td><td>鏤空旋轉盤，星針指向亮星，另有黃道圈標示太陽周年位置。</td></tr>
+<tr><td>直尺 rule</td><td>正面旋轉尺，用來讀數、對準日期與時刻。</td></tr>
+<tr><td>照準儀 alidade</td><td>背面附瞄準孔的旋轉尺，懸掛星盤時瞄準星體測高度。</td></tr>
+<tr><td>中心銷 pin</td><td>穿過所有盤片的軸，對應天球北極方向。</td></tr></table></section>
+
+<section class="card"><h2 style="margin-top:0">📐 背後的數學（真公式）</h2>
+<p class="sub">高度／方位由赤緯 δ、時角 H、緯度 φ 換算：<br>
+sin a = sin φ sin δ + cos φ cos δ cos H<br>
+方位角由東向分量 −cos δ sin H 與北向分量 sin δ cos φ − cos δ sin φ cos H 以 atan2 求得（自北起算）。<br>
+盤面採球極平面投影（stereographic projection）：距中心 r ∝ tan((90°−δ)/2)，故等高圈在盤上仍是圓——本頁以投影三點求其圓心與半徑繪出，並非隨手畫的弧。</p>
+<p class="sub warn">歷史簡化標示：太陽位置用平均黃經近似（忽略均時差與軌道偏心率，誤差可達約 15 分鐘／數角分）；星表為現代近似座標（忽略歲差——中世紀星盤的星位與今日不同）；大氣折射、地平俯角與盤面刻度誤差未計入。繪圖為示意，讀數以公式計算為準。</p></section>
+</div>
+</main>
+<footer>免責聲明：本頁為非營利教育用途的歷史儀器模擬，計算採上述簡化近似，不可用於航海、天文觀測規劃或占星等實際用途；時刻為地方太陽時近似，與標準時區時間不同。無外部相依，全部在本機計算。</footer>
+<script>
+"use strict";
+const D=Math.PI/180, EPS=23.439; // 黃赤交角
+const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
+const norm360=x=>((x%360)+360)%360;
+const norm180=x=>{x=norm360(x);return x>180?x-360:x;};
+// 太陽位置（平均黃經近似）：回傳赤經(小時)、赤緯(度)、黃經(度)
+function sunPosition(dayOfYear){
+  const lam=norm360(360*(dayOfYear-80)/365.24); // 春分約第80天
+  const dec=Math.asin(Math.sin(EPS*D)*Math.sin(lam*D))/D;
+  const ra=norm360(Math.atan2(Math.cos(EPS*D)*Math.sin(lam*D),Math.cos(lam*D))/D)/15;
+  return {raHours:ra,decDeg:dec,eclipticLonDeg:lam};
+}
+// 赤道座標 -> 地平座標。hourAngleDeg: 負=子午線以東(上午),正=以西
+function altAz(latDeg,decDeg,hourAngleDeg){
+  const p=latDeg*D,d=decDeg*D,H=hourAngleDeg*D;
+  const east=-Math.cos(d)*Math.sin(H);
+  const north=Math.sin(d)*Math.cos(p)-Math.cos(d)*Math.sin(p)*Math.cos(H);
+  const up=Math.sin(d)*Math.sin(p)+Math.cos(d)*Math.cos(p)*Math.cos(H);
+  return {altDeg:Math.asin(clamp(up,-1,1))/D, azDeg:norm360(Math.atan2(east,north)/D)};
+}
+// 地平座標 -> 赤道座標（逆變換）
+function altAzToEq(latDeg,altDeg,azDeg){
+  const p=latDeg*D,a=altDeg*D,A=azDeg*D;
+  const E=Math.cos(a)*Math.sin(A),N=Math.cos(a)*Math.cos(A),U=Math.sin(a);
+  const sinDec=N*Math.cos(p)+U*Math.sin(p);
+  const dec=Math.asin(clamp(sinDec,-1,1))/D;
+  const H=Math.atan2(-E,-N*Math.sin(p)+U*Math.cos(p))/D;
+  return {decDeg:dec,hourAngleDeg:norm180(H)};
+}
+// 由高度角反解時角：回傳兩個解(度,東/西)或 null（該高度永遠達不到）
+function hourAnglesFromAltitude(latDeg,decDeg,altDeg){
+  const p=latDeg*D,d=decDeg*D;
+  const denom=Math.cos(p)*Math.cos(d);
+  if(Math.abs(denom)<1e-12)return null;
+  const c=(Math.sin(altDeg*D)-Math.sin(p)*Math.sin(d))/denom;
+  if(c<-1||c>1)return null;
+  const H=c>=1-1e-12?0:Math.acos(clamp(c,-1,1))/D; // 中天附近 acos 數值精度
+  return {east:-H,west:H};
+}
+// 地方恆星時近似：LST = 太陽赤經 + (太陽時-12)
+function lstHours(dayOfYear,solarTimeHours){
+  const s=sunPosition(dayOfYear);
+  return ((s.raHours+(solarTimeHours-12))%24+24)%24;
+}
+function solarTimeFromLst(dayOfYear,lst){
+  const s=sunPosition(dayOfYear);
+  return ((12+(lst-s.raHours))%24+24)%24;
+}
+// 球極平面投影半徑（南回歸線 δ=-EPS 為外緣 R）
+function projRadius(decDeg,R){
+  return R*Math.tan((90-decDeg)/2*D)/Math.tan((90+EPS)/2*D);
+}
+// 投影座標：上=南子午線,左=東,右=西；時角 H 自上順時針
+function projectEq(decDeg,hourAngleDeg,R){
+  const r=projRadius(decDeg,R),H=hourAngleDeg*D;
+  return {x:r*Math.sin(H),y:-r*Math.cos(H),r:r};
+}
+// 等高圈在盤上的圓：取方位 0/90/180 三點投影求外接圓
+function almucantarCircle(latDeg,altDeg,R){
+  const pts=[0,90,180].map(az=>{const e=altAzToEq(latDeg,altDeg,az);return projectEq(e.decDeg,e.hourAngleDeg,R);});
+  const [a,b,c]=pts,d=2*(a.x*(b.y-c.y)+b.x*(c.y-a.y)+c.x*(a.y-b.y));
+  if(Math.abs(d)<1e-9)return {cx:a.x,cy:a.y,r:0}; // 天頂：三點重合，退化為一點
+  const ux=((a.x*a.x+a.y*a.y)*(b.y-c.y)+(b.x*b.x+b.y*b.y)*(c.y-a.y)+(c.x*c.x+c.y*c.y)*(a.y-b.y))/d;
+  const uy=((a.x*a.x+a.y*a.y)*(c.x-b.x)+(b.x*b.x+b.y*b.y)*(a.x-c.x)+(c.x*c.x+c.y*c.y)*(b.x-a.x))/d;
+  return {cx:ux,cy:uy,r:Math.hypot(a.x-ux,a.y-uy)};
+}
+const STARS=[
+ {name:"天狼星 Sirius",ra:6.75,dec:-16.7},{name:"參宿四 Betelgeuse",ra:5.92,dec:7.4},
+ {name:"參宿七 Rigel",ra:5.24,dec:-8.2},{name:"畢宿五 Aldebaran",ra:4.60,dec:16.5},
+ {name:"五車二 Capella",ra:5.28,dec:46.0},{name:"南河三 Procyon",ra:7.66,dec:5.2},
+ {name:"北河三 Pollux",ra:7.76,dec:28.0},{name:"軒轅十四 Regulus",ra:10.14,dec:12.0},
+ {name:"角宿一 Spica",ra:13.42,dec:-11.2},{name:"大角星 Arcturus",ra:14.26,dec:19.2},
+ {name:"織女星 Vega",ra:18.62,dec:38.8},{name:"牛郎星 Altair",ra:19.85,dec:8.9},
+ {name:"天津四 Deneb",ra:20.69,dec:45.3},{name:"北極星 Polaris",ra:2.53,dec:89.3},
+ {name:"天樞 Dubhe",ra:11.06,dec:61.8},{name:"壁宿二 Alpheratz",ra:0.14,dec:29.1},
+ {name:"心宿二 Antares",ra:16.49,dec:-26.4},{name:"北落師門 Fomalhaut",ra:22.96,dec:-29.6}];
+const PLATES=[20,25,30,35,40,45,50];
+const state={lat:35,day:172,time:21,starIdx:10};
+const $=id=>document.getElementById(id);
+function fmtTime(h){h=((h%24)+24)%24;const hh=Math.floor(h),mm=Math.floor((h-hh)*60);return String(hh).padStart(2,"0")+":"+String(mm).padStart(2,"0");}
+function fmtDate(day){const m=[31,28,31,30,31,30,31,31,30,31,30,31];let d=day,mo=0;while(d>m[mo]){d-=m[mo];mo++;}return (mo+1)+"月"+d+"日";}
+function compute(){
+  const sun=sunPosition(state.day),lst=lstHours(state.day,state.time);
+  const sunH=15*(state.time-12);
+  const sunAA=altAz(state.lat,sun.decDeg,sunH);
+  const star=STARS[state.starIdx];
+  const starH=norm180(15*(lst-star.ra));
+  const starAA=altAz(state.lat,star.dec,starH);
+  return {sun,lst,sunH,sunAA,star,starH,starAA};
+}
+function render(){
+  const c=compute();
+  $("doyOut").textContent=fmtDate(state.day);
+  $("timeOut").textContent=fmtTime(state.time);
+  $("rLst").textContent=fmtTime(c.lst);
+  $("rSunDec").textContent=c.sun.decDeg.toFixed(1)+"°";
+  $("rSun").textContent=c.sunAA.altDeg.toFixed(1)+"° / "+c.sunAA.azDeg.toFixed(0)+"°";
+  $("rStarName").textContent=c.star.name;
+  $("rStar").textContent=c.starAA.altDeg.toFixed(1)+"° / "+c.starAA.azDeg.toFixed(0)+"°";
+  $("rH").textContent=c.starH.toFixed(1)+"°（"+(c.starH<0?"子午線以東":c.starH>0?"子午線以西":"正中天")+"）";
+  $("rVis").textContent=c.starAA.altDeg>0?"地平線上":(c.star.dec>90-state.lat?"拱極星（此時在地平下）":"地平線下");
+  draw(c);
+}
+function draw(c){
+  const cv=$("cv");if(!cv||!cv.getContext)return;
+  let ctx=null;try{ctx=cv.getContext("2d");}catch(e){ctx=null;}
+  if(!ctx)return; // jsdom 無 canvas
+  const W=cv.width,cx=W/2,cy=W/2,R=W/2-26;
+  ctx.clearRect(0,0,W,W);
+  ctx.beginPath();ctx.arc(cx,cy,R+14,0,7);ctx.fillStyle="#3a2a12";ctx.fill();
+  ctx.strokeStyle="#c98f2b";ctx.lineWidth=2;ctx.stroke();
+  ctx.save();ctx.beginPath();ctx.arc(cx,cy,R,0,7);ctx.clip();
+  ctx.fillStyle="#241a0d";ctx.fillRect(0,0,W,W);
+  // 方位線
+  ctx.strokeStyle="rgba(201,143,43,.35)";ctx.lineWidth=1;
+  for(let az=0;az<360;az+=30){ctx.beginPath();let started=false;
+    for(let alt=0;alt<=88;alt+=4){const e=altAzToEq(state.lat,alt,az);const p=projectEq(e.decDeg,e.hourAngleDeg,R);
+      if(p.r>R*1.02){started=false;continue;}
+      if(!started){ctx.moveTo(cx+p.x,cy+p.y);started=true;}else ctx.lineTo(cx+p.x,cy+p.y);}
+    ctx.stroke();}
+  // 等高圈
+  [0,10,20,30,40,50,60,70,80].forEach(alt=>{
+    const circ=almucantarCircle(state.lat,alt,R);
+    ctx.beginPath();ctx.arc(cx+circ.cx,cy+circ.cy,circ.r,0,7);
+    ctx.strokeStyle=alt%30===0?"rgba(255,207,122,.85)":"rgba(201,143,43,.4)";
+    ctx.lineWidth=alt===0?2.5:1;ctx.stroke();
+    if(alt%30===0){ctx.fillStyle="#ffcf7a";ctx.font="13px system-ui";
+      ctx.fillText(alt+"°",cx+circ.cx+4,cy+circ.cy-circ.r+14);}
+  });
+  // 回歸線/赤道圈
+  [[EPS,"北回歸線"],[0,"天球赤道"],[-EPS,"南回歸線"]].forEach(([dec])=>{
+    ctx.beginPath();ctx.arc(cx,cy,projRadius(dec,R),0,7);
+    ctx.strokeStyle="rgba(140,190,255,.45)";ctx.lineWidth=1;ctx.stroke();});
+  // 黃道圈（隨網盤轉動）：黃經 0..360 的赤緯/赤經
+  ctx.beginPath();
+  for(let lam=0;lam<=360;lam+=3){
+    const dec=Math.asin(Math.sin(EPS*D)*Math.sin(lam*D))/D;
+    const ra=norm360(Math.atan2(Math.cos(EPS*D)*Math.sin(lam*D),Math.cos(lam*D))/D)/15;
+    const H=norm180(15*(c.lst-ra));const p=projectEq(dec,H,R);
+    if(lam===0)ctx.moveTo(cx+p.x,cy+p.y);else ctx.lineTo(cx+p.x,cy+p.y);}
+  ctx.closePath();ctx.strokeStyle="#e0a83c";ctx.lineWidth=2.5;ctx.stroke();
+  // 太陽標記
+  const sp=projectEq(c.sun.decDeg,c.sunH,R);
+  ctx.beginPath();ctx.arc(cx+sp.x,cy+sp.y,9,0,7);ctx.fillStyle="#ffd94d";ctx.fill();
+  ctx.fillStyle="#171208";ctx.font="bold 11px system-ui";ctx.textAlign="center";ctx.fillText("☉",cx+sp.x,cy+sp.y+4);
+  // 星針
+  STARS.forEach((s,i)=>{
+    const H=norm180(15*(c.lst-s.ra));const p=projectEq(s.dec,H,R);
+    if(p.r>R)return; // 盤外
+    const sel=i===state.starIdx;
+    ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(cx+p.x,cy+p.y);
+    ctx.strokeStyle=sel?"rgba(255,120,120,.9)":"rgba(242,231,207,.28)";ctx.lineWidth=sel?2:1;ctx.stroke();
+    ctx.beginPath();ctx.arc(cx+p.x,cy+p.y,sel?6:3.5,0,7);
+    ctx.fillStyle=sel?"#ff7878":"#f2e7cf";ctx.fill();
+    if(sel){ctx.fillStyle="#ffb0b0";ctx.font="13px system-ui";ctx.fillText(s.name.split(" ")[0],cx+p.x,cy+p.y-10);}
+  });
+  ctx.restore();
+  // 方位標籤
+  ctx.fillStyle="#ffcf7a";ctx.font="bold 15px system-ui";ctx.textAlign="center";
+  ctx.fillText("南",cx,cy-R-2+14);ctx.fillText("北",cx,cy+R+22);
+  ctx.fillText("東",cx-R-2,cy+5);ctx.fillText("西",cx+R+2,cy+5);
+  ctx.beginPath();ctx.arc(cx,cy,5,0,7);ctx.fillStyle="#c98f2b";ctx.fill();
+}
+function solveInverse(){
+  const alt=parseFloat($("invAlt").value),obj=$("invObj").value;
+  const c=compute();
+  const dec=obj==="sun"?c.sun.decDeg:c.star.dec;
+  const ra=obj==="sun"?c.sun.raHours:c.star.ra;
+  const name=obj==="sun"?"太陽":c.star.name;
+  const sol=hourAnglesFromAltitude(state.lat,dec,alt);
+  if(!sol||isNaN(alt)){
+    $("invOut").textContent=name+"在緯度 "+state.lat+"°、赤緯 "+dec.toFixed(1)+"° 時永遠達不到高度 "+alt+"°（最高高度 "+
+      altAz(state.lat,dec,0).altDeg.toFixed(1)+"°），無解。";
+    return null;
+  }
+  const tEast=solarTimeFromLst(state.day,ra+sol.east/15);
+  const tWest=solarTimeFromLst(state.day,ra+sol.west/15);
+  const azE=altAz(state.lat,dec,sol.east).azDeg,azW=altAz(state.lat,dec,sol.west).azDeg;
+  $("invOut").textContent=name+"高度 "+alt.toFixed(1)+"° 的兩個解：子午線以東（方位 "+azE.toFixed(0)+"°）約 "+
+    fmtTime(tEast)+"；子午線以西（方位 "+azW.toFixed(0)+"°）約 "+fmtTime(tWest)+"（地方太陽時近似）。";
+  return {tEast,tWest,azE,azW};
+}
+function setLat(v){state.lat=clamp(v,-60,70);$("plate").value=String(PLATES.includes(state.lat)?state.lat:PLATES[0]);render();return state.lat;}
+function setDay(v){state.day=clamp(Math.round(v),1,365);$("doy").value=state.day;render();return state.day;}
+function setTime(v){state.time=((v%24)+24)%24;$("time").value=state.time;render();return state.time;}
+function setStar(i){state.starIdx=clamp(Math.round(i),0,STARS.length-1);$("star").value=state.starIdx;render();return state.starIdx;}
+function init(){
+  const plate=$("plate");
+  PLATES.forEach(lat=>{const o=document.createElement("option");o.value=lat;o.textContent="緯度 "+lat+"°N 緯度盤";plate.appendChild(o);});
+  plate.value=String(state.lat);
+  const starSel=$("star");
+  STARS.forEach((s,i)=>{const o=document.createElement("option");o.value=i;o.textContent=s.name;starSel.appendChild(o);});
+  starSel.value=String(state.starIdx);
+  plate.addEventListener("change",()=>setLat(parseFloat(plate.value)));
+  $("doy").addEventListener("input",e=>setDay(parseFloat(e.target.value)));
+  $("time").addEventListener("input",e=>setTime(parseFloat(e.target.value)));
+  starSel.addEventListener("change",()=>setStar(parseInt(starSel.value,10)));
+  $("rotBack").addEventListener("click",()=>setTime(state.time-1));
+  $("rotFwd").addEventListener("click",()=>setTime(state.time+1));
+  $("noon").addEventListener("click",()=>setTime(12));
+  $("midnight").addEventListener("click",()=>setTime(0));
+  $("invBtn").addEventListener("click",solveInverse);
+  // 拖曳旋轉網盤 = 改變時刻
+  const cv=$("cv");let drag=null;
+  const angleOf=e=>{const r=cv.getBoundingClientRect();
+    return Math.atan2(e.clientY-(r.top+r.height/2),e.clientX-(r.left+r.width/2))/D;};
+  cv.addEventListener("pointerdown",e=>{drag={a:angleOf(e),t:state.time};});
+  cv.addEventListener("pointermove",e=>{if(!drag)return;
+    setTime(drag.t+norm180(angleOf(e)-drag.a)/15);});
+  cv.addEventListener("pointerup",()=>{drag=null;});
+  cv.addEventListener("pointercancel",()=>{drag=null;});
+  render();
+}
+window.__app={state,STARS,PLATES,EPS,sunPosition,altAz,altAzToEq,hourAnglesFromAltitude,
+  lstHours,solarTimeFromLst,projRadius,projectEq,almucantarCircle,compute,render,solveInverse,
+  setLat,setDay,setTime,setStar,fmtTime,fmtDate,norm360,norm180};
+init();
+</script></body></html>
